@@ -16,6 +16,16 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
+// What Windows shows under Properties > Details for the exe.
+[assembly: AssemblyTitle("MultiRoblox")]
+[assembly: AssemblyDescription("Run several Roblox windows at the same time. Unofficial; source: github.com/mesavez/MultiRoblox")]
+[assembly: AssemblyProduct("MultiRoblox")]
+[assembly: AssemblyCompany("mesavez")]
+[assembly: AssemblyCopyright("Copyright 2026 mesavez")]
+[assembly: AssemblyVersion(MultiRoblox.Version + ".0")]
+[assembly: AssemblyFileVersion(MultiRoblox.Version + ".0")]
+[assembly: AssemblyInformationalVersion(MultiRoblox.Version)]
+
 static class MultiRoblox
 {
     public const string ProcessName = "RobloxPlayerBeta";
