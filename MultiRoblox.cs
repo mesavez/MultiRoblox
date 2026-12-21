@@ -29,7 +29,7 @@ using System.Windows.Forms;
 static class MultiRoblox
 {
     public const string ProcessName = "RobloxPlayerBeta";
-    public const string Version = "0.0.1";
+    public const string Version = "0.1.0";
     public const string Releases = "https://github.com/mesavez/MultiRoblox/releases";
     public static readonly HashSet<int> Killed = new HashSet<int>(); // windows this app closed itself
 

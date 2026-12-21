@@ -6,7 +6,7 @@
 
 A Windows app for running several Roblox windows at the same time. The interface is in English or Thai.
 
-### What version 0.0.1 does
+### What version 0.1.0 does
 
 - Lets you open more than one Roblox window, by holding the `ROBLOX_singletonMutex` and `ROBLOX_singletonEvent` mutexes
 - If Roblox is already running, asks before closing all of it
@@ -76,7 +76,7 @@ Uses the Mitr font under the SIL Open Font License. See [fonts/OFL.txt](fonts/OF
 
 โปรแกรมบน Windows สำหรับเปิด Roblox หลายหน้าต่างพร้อมกัน หน้าตาเลือกได้ทั้งภาษาอังกฤษและไทย
 
-### เวอร์ชัน 0.0.1 ทำอะไรได้
+### เวอร์ชัน 0.1.0 ทำอะไรได้
 
 - ปลดล็อกให้เปิด Roblox ได้หลายหน้าต่าง โดยถือ mutex `ROBLOX_singletonMutex` และ `ROBLOX_singletonEvent` ไว้
 - ถ้ามี Roblox เปิดอยู่ก่อนแล้ว จะถามก่อนปิดทั้งหมด
