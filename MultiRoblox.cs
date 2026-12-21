@@ -31,6 +31,7 @@ static class MultiRoblox
     public const string ProcessName = "RobloxPlayerBeta";
     public const string Version = "0.0.1";
     public const string Releases = "https://github.com/mesavez/MultiRoblox/releases";
+    public static readonly HashSet<int> Killed = new HashSet<int>(); // windows this app closed itself
 
     // The newer release's version, or null. Offline, or a private repository, simply means no answer.
     public static string NewerRelease()
@@ -57,16 +58,15 @@ static class MultiRoblox
         Process[] running = Process.GetProcessesByName(ProcessName);
         if (running.Length > 0)
         {
-            if (MessageBox.Show(
+            if (!MessageDialog.Ask(
                     Ui.T("Roblox is already running. It has to be closed before it can be unlocked.\n\nClose all Roblox windows now?",
-                         "ตอนนี้มี Roblox เปิดอยู่ ต้องปิดก่อนถึงจะปลดล็อกได้\n\nปิด Roblox ทั้งหมดเลยไหม?"),
-                    "MultiRoblox", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                         "ตอนนี้มี Roblox เปิดอยู่ ต้องปิดก่อนถึงจะปลดล็อกได้\n\nปิด Roblox ทั้งหมดเลยไหม?")))
                 return;
             foreach (Process p in running) Kill(p);
             if (Process.GetProcessesByName(ProcessName).Length > 0)
             {
-                MessageBox.Show(Ui.T("Could not close Roblox. Close it in Task Manager, then open this app again.",
-                    "ปิด Roblox ไม่สำเร็จ ให้ปิดเองใน Task Manager แล้วเปิดโปรแกรมนี้ใหม่"), "MultiRoblox");
+                MessageDialog.Tell(Ui.T("Could not close Roblox. Close it in Task Manager, then open this app again.",
+                    "ปิด Roblox ไม่สำเร็จ ให้ปิดเองใน Task Manager แล้วเปิดโปรแกรมนี้ใหม่"));
                 return;
             }
         }
@@ -82,7 +82,7 @@ static class MultiRoblox
 
     public static void Kill(Process p)
     {
-        try { p.Kill(); p.WaitForExit(5000); }
+        try { Killed.Add(p.Id); p.Kill(); p.WaitForExit(5000); }
         catch (Exception) { } // already gone, or not ours to kill: it stays in the list
     }
 }
@@ -92,6 +92,10 @@ static class Settings
 {
     public static string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"MultiRoblox\settings.txt");
+
+    public static bool Saver; // lower the priority of windows you are not using
+    public static bool AutoRejoin; // start the place again when a game drops a window
+    public static bool Compact; // one slim row per window
 
     public static string Window; // where the window was last, as "window=x,y,width,height,maximised"
 
@@ -103,6 +107,9 @@ static class Settings
             Ui.LightMode = saved.Contains("light");
             Ui.Thai = saved.Contains("th");
             CookieLock.Wanted = saved.Contains("cookies");
+            Saver = saved.Contains("saver");
+            AutoRejoin = saved.Contains("autorejoin");
+            Compact = saved.Contains("compact");
             Match window = Regex.Match(saved, @"window=(-?\d+),(-?\d+),(\d+),(\d+),([01])");
             if (window.Success) Window = window.Value;
         }
@@ -116,7 +123,7 @@ static class Settings
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
             File.WriteAllText(FilePath, (Ui.LightMode ? "light " : "dark ") + (Ui.Thai ? "th" : "en") + (CookieLock.Wanted ? " cookies" : "")
-                + (Window == null ? "" : " " + Window));
+                + (Saver ? " saver" : "") + (AutoRejoin ? " autorejoin" : "") + (Compact ? " compact" : "") + (Window == null ? "" : " " + Window));
         }
         catch (Exception) { } // the choice still applies until the app closes
     }
@@ -553,6 +560,21 @@ class Account
     public DateTime NextTry;
     public ClientLog Log;
     public string Problem; // why the game dropped it, or null while all is well
+    public bool Lowered;   // its priority is below normal because of the background saver
+    public DateTime? RejoinAt;       // when auto rejoin will start the game again
+    public int Attempts;             // auto rejoins within the current window of time
+    public DateTime AttemptsSince;
+    public string GameName;          // the experience, from its place id
+    public long GamePlace;           // the place GameName belongs to
+    public DateTime GameNextTry;
+    public double Cpu;               // percent of the whole machine, over the last tick
+    public TimeSpan CpuUsed;
+    public DateTime CpuAt;
+    public long Bytes;     // working set, for the total
+
+    public string CpuText { get { return CpuAt == DateTime.MinValue ? "-" : (int)Math.Round(Cpu) + "%"; } }
+
+    public long PlaceId { get { return Log == null ? 0 : Log.PlaceId; } }
 
     public string Nickname { get { return UserId > 0 ? Nicknames.Get(UserId) : null; } }
     public string Label { get { return Nickname ?? DisplayName ?? "PID " + Pid; } }
@@ -682,14 +704,100 @@ class NicknameDialog : NeonWindow
     }
 }
 
+// A themed stand-in for MessageBox: a title, a wrapped message, and Yes/No or a single OK.
+class MessageDialog : NeonWindow
+{
+    readonly string message;
+    readonly bool question;
+
+    public MessageDialog(string title, string message, bool question) : base(440, 250)
+    {
+        Text = title;
+        this.message = message;
+        this.question = question;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        KeyPreview = true;
+        TopMost = true; // shown before any other window of ours exists
+    }
+
+    public static bool Ask(string message)
+    {
+        using (MessageDialog d = new MessageDialog("MultiRoblox", message, true))
+            return d.ShowDialog() == DialogResult.Yes;
+    }
+
+    public static void Tell(string message)
+    {
+        using (MessageDialog d = new MessageDialog("MultiRoblox", message, false))
+            d.ShowDialog();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Escape) DialogResult = question ? DialogResult.No : DialogResult.OK;
+        else if (e.KeyCode == Keys.Enter) DialogResult = question ? DialogResult.Yes : DialogResult.OK;
+    }
+
+    protected override void Draw(Graphics g)
+    {
+        Ui.Text(g, Text, 13.5f, true, Ui.Ink, new Rectangle(24, 14, 290, 30));
+        using (Pen line = new Pen(Ui.Border))
+        {
+            g.DrawLine(line, 24, 54, Width - 24, 54);
+            g.DrawLine(line, 24, Height - 70, Width - 24, Height - 70);
+        }
+
+        // The first paragraph explains; the last is the question, set apart and bolder.
+        string[] parts = message.Split(new[] { "\n\n" }, 2, StringSplitOptions.None);
+        int width = Width - 48;
+        float y = 70;
+        using (StringFormat format = new StringFormat())
+            for (int i = 0; i < parts.Length; i++)
+            {
+                bool ask = i == 1;
+                Font font = Ui.Font(ask ? 11 : 10, ask);
+                using (SolidBrush brush = new SolidBrush(ask ? Ui.Ink : Ui.Muted))
+                {
+                    SizeF size = g.MeasureString(parts[i], font, width, format);
+                    g.DrawString(parts[i], font, brush, new RectangleF(24, y, width, size.Height + 4), format);
+                    y += size.Height + 16;
+                }
+            }
+
+        int top = Height - 56;
+        if (question)
+        {
+            ActionButton(g, "no", new Rectangle(Width - 24 - 88 - 8 - 88, top, 88, 36), Ui.T("No", "ไม่"), Ui.Neutral, Ui.Ink,
+                delegate { DialogResult = DialogResult.No; });
+            ActionButton(g, "yes", new Rectangle(Width - 24 - 88, top, 88, 36), Ui.T("Yes", "ใช่"), Ui.Primary, Ui.OnPrimary,
+                delegate { DialogResult = DialogResult.Yes; });
+        }
+        else
+            ActionButton(g, "ok", new Rectangle(Width - 24 - 88, top, 88, 36), "OK", Ui.Primary, Ui.OnPrimary,
+                delegate { DialogResult = DialogResult.OK; });
+    }
+}
+
 class MainForm : NeonWindow
 {
-    const int ListTop = 88, Footer = 32, CardHeight = 152, Gap = 12, Pad = 16;
+    const int ListTop = 88, Footer = 32, Gap = 12, Pad = 16;
+    static int CardHeight { get { return Settings.Compact ? 64 : 152; } }
 
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MemoryStatus // MEMORYSTATUSEX
+    {
+        public uint Length, Load; // dwLength, dwMemoryLoad: percent of physical memory in use
+        public ulong TotalPhys, AvailPhys, TotalPage, AvailPage, TotalVirtual, AvailVirtual, AvailExtended;
+    }
+    [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+    int memoryLoad;
 
     readonly List<Account> accounts = new List<Account>();
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 2000 };
@@ -707,7 +815,7 @@ class MainForm : NeonWindow
         Text = "MultiRoblox";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(480, 520);
+        MinimumSize = new Size(480, 630);
         Resizable = true;
         SetAnimation("theme", Ui.LightMode ? 1 : 0);
         PlaceWhereItWas();
@@ -716,6 +824,12 @@ class MainForm : NeonWindow
         tray.Icon = Icon;
         tray.ContextMenuStrip = new ContextMenuStrip();
         tray.DoubleClick += delegate { Restore(); };
+        tray.BalloonTipClicked += delegate
+        {
+            Account offer = rejoinOffer;
+            rejoinOffer = null;
+            if (offer != null) Rejoin(offer);
+        };
         BuildTrayMenu();
     }
 
@@ -803,7 +917,11 @@ class MainForm : NeonWindow
         Settings.Save();
     }
 
-    protected override void OnFormClosed(FormClosedEventArgs e) { timer.Dispose(); tray.Dispose(); base.OnFormClosed(e); }
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        ApplyPriorities(true); // leave every window at normal priority
+        timer.Dispose(); tray.Dispose(); base.OnFormClosed(e);
+    }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
@@ -828,6 +946,7 @@ class MainForm : NeonWindow
             Process p;
             if (!live.TryGetValue(account.Pid, out p))
             {
+                NoteGone(account);
                 if (account.Avatar != null) account.Avatar.Dispose();
                 Forget("card" + account.Pid);
                 accounts.RemoveAt(i);
@@ -851,14 +970,62 @@ class MainForm : NeonWindow
             try
             {
                 account.Process.Refresh();
-                account.Memory = (account.Process.WorkingSet64 / (1024 * 1024)) + " MB";
+                account.Bytes = account.Process.WorkingSet64;
+                account.Memory = (account.Bytes / (1024 * 1024)) + " MB";
+                TimeSpan used = account.Process.TotalProcessorTime;
+                DateTime at = DateTime.Now;
+                double wall = (at - account.CpuAt).TotalMilliseconds;
+                if (account.CpuAt != DateTime.MinValue && wall > 0)
+                    account.Cpu = Math.Max(0, Math.Min(100, (used - account.CpuUsed).TotalMilliseconds / wall / Environment.ProcessorCount * 100));
+                account.CpuUsed = used;
+                account.CpuAt = at;
                 if (front != IntPtr.Zero && account.Process.MainWindowHandle == front) activePid = account.Pid;
             }
             catch (Exception) { } // exited since the listing: the next tick drops it
         }
 
+        MemoryStatus status = new MemoryStatus { Length = (uint)Marshal.SizeOf(typeof(MemoryStatus)) };
+        if (GlobalMemoryStatusEx(ref status)) memoryLoad = (int)status.Load;
+        ApplyPriorities();
+        AutoRejoin();
         Identify();
         Invalidate();
+    }
+
+    // A window that vanished without this app closing it. A normal exit (code 0) is the user closing it; anything else is told.
+    void NoteGone(Account account)
+    {
+        if (MultiRoblox.Killed.Remove(account.Pid)) return;
+        try
+        {
+            if (!account.Process.HasExited || account.Process.ExitCode == 0) return;
+        }
+        catch (Exception) { return; } // no access to its exit code: say nothing rather than guess
+        Alert(account.Label, account.PlaceId > 0
+            ? Ui.T("This window closed unexpectedly. Click here to rejoin.", "หน้าต่างนี้ปิดไปเอง กดที่นี่เพื่อเข้าเกมใหม่")
+            : Ui.T("This window closed unexpectedly.", "หน้าต่างนี้ปิดไปเอง"), account.PlaceId > 0 ? account : null);
+    }
+
+    // At most three automatic rejoins per window in ten minutes: a game that keeps dropping it must not be hammered.
+    void AutoRejoin()
+    {
+        DateTime now = DateTime.Now;
+        foreach (Account account in accounts)
+        {
+            if (account.RejoinAt == null || now < account.RejoinAt.Value) continue;
+            account.RejoinAt = null;
+            if (!Settings.AutoRejoin || account.Problem == null) continue;
+            if (now - account.AttemptsSince > TimeSpan.FromMinutes(10)) { account.Attempts = 0; account.AttemptsSince = now; }
+            if (account.Attempts >= 3)
+            {
+                Alert(account.Label, Ui.T("Auto rejoin stopped: the game keeps dropping this window.",
+                    "หยุดเข้าใหม่อัตโนมัติ: เกมหลุดบ่อยเกินไป"));
+                continue;
+            }
+            account.Attempts++;
+            Alert(account.Label, Ui.T("Rejoining the game...", "กำลังเข้าเกมใหม่..."));
+            Rejoin(account);
+        }
     }
 
     // Reading logs and calling Roblox can take seconds, so it runs off the UI thread, one pass at a time.
@@ -907,7 +1074,18 @@ class MainForm : NeonWindow
             string problem = account.Log.Problem;
             bool news = problem != null && account.Problem == null && !firstRead;
             account.Problem = problem;
-            if (news) Alert(account.Label, account.ProblemText);
+            if (news) Alert(account.Label, account.ProblemText, account.PlaceId > 0 && !problem.Contains("another device") ? account : null);
+            // A kick for joining from another device is not retried: the account is in use elsewhere, so it would only loop.
+            if (news && Settings.AutoRejoin && account.PlaceId > 0 && !problem.Contains("another device"))
+                account.RejoinAt = DateTime.Now.AddSeconds(10);
+            if (problem == null) account.RejoinAt = null; // it recovered by itself
+            Repaint();
+        }
+
+        if (account.PlaceId > 0 && account.GamePlace != account.PlaceId && DateTime.Now >= account.GameNextTry)
+        {
+            RobloxData.LoadGame(account);
+            if (account.GamePlace != account.PlaceId) account.GameNextTry = DateTime.Now.AddSeconds(30);
             Repaint();
         }
 
@@ -920,10 +1098,17 @@ class MainForm : NeonWindow
         Repaint();
     }
 
-    void Alert(string title, string text)
+    Account rejoinOffer; // clicking the balloon starts this one's game again
+
+    // With an account given, clicking the balloon rejoins its game.
+    void Alert(string title, string text, Account offer = null)
     {
         if (!IsHandleCreated || IsDisposed) return;
-        BeginInvoke((MethodInvoker)delegate { tray.ShowBalloonTip(5000, title, text, ToolTipIcon.Warning); });
+        BeginInvoke((MethodInvoker)delegate
+        {
+            rejoinOffer = offer;
+            tray.ShowBalloonTip(5000, title, text, ToolTipIcon.Warning);
+        });
     }
 
     void Repaint()
@@ -953,9 +1138,17 @@ class MainForm : NeonWindow
             if (IsIconic(window)) ShowWindow(window, 9); // 9 = restore
             SetForegroundWindow(window);
             activePid = account.Pid;
+            ApplyPriorities();
             Invalidate();
         }
         catch (InvalidOperationException) { } // the game just exited
+    }
+
+    // Starts the same place again in a new window. Roblox picks the account itself: the one currently signed in.
+    void Rejoin(Account account)
+    {
+        try { Process.Start("roblox://experiences/start?placeId=" + account.PlaceId); }
+        catch (Exception) { MessageDialog.Tell(Ui.T("Could not start Roblox.", "เปิด Roblox ไม่สำเร็จ")); }
     }
 
     void Close(Account account)
@@ -1008,6 +1201,12 @@ class MainForm : NeonWindow
         Ui.Text(g, Ui.T("Unlocked · keep this app open · ", "ปลดล็อกแล้ว · เปิดโปรแกรมนี้ไว้ขณะเล่น · ") + count,
             8.25f, false, Ui.Muted, new Rectangle(32, 48, w - 44, 20));
 
+        // Switches between the full cards and one slim row per window.
+        Rectangle layout = new Rectangle(w - 208, 12, 28, 28);
+        using (Pen pen = new Pen(HeaderButton(g, "layout", layout, delegate { Settings.Compact = !Settings.Compact; Settings.Save(); scroll = 0; Invalidate(); }), 1.5f))
+            for (int i = 0; i < 3; i++)
+                g.DrawLine(pen, layout.X + 8, layout.Y + 9 + i * 5, layout.X + 20, layout.Y + 9 + i * 5);
+
         Rectangle gear = new Rectangle(w - 176, 12, 28, 28), hide = new Rectangle(w - 144, 12, 28, 28),
             minimise = new Rectangle(w - 112, 12, 28, 28), maximise = new Rectangle(w - 80, 12, 28, 28),
             exit = new Rectangle(w - 48, 12, 28, 28);
@@ -1058,7 +1257,7 @@ class MainForm : NeonWindow
         }
         Forget("empty");
 
-        int columns = Math.Max(1, Math.Min(4, (w - Pad * 2 + Gap) / 410));
+        int columns = Math.Max(1, Math.Min(4, (w - Pad * 2 + Gap) / (Settings.Compact ? 300 : 410)));
         int cardWidth = (w - Pad * 2 - (columns - 1) * Gap) / columns;
         int rows = (accounts.Count + columns - 1) / columns;
         int content = rows * (CardHeight + Gap) - Gap;
@@ -1083,19 +1282,100 @@ class MainForm : NeonWindow
     {
         int top = ClientSize.Height - Footer, w = ClientSize.Width;
         using (Pen divider = new Pen(Ui.Border)) g.DrawLine(divider, 0, top, w, top);
-        Ui.Text(g, "v" + MultiRoblox.Version, 8, false, Ui.Muted, new Rectangle(Pad, top + 6, 60, 20));
-        if (newVersion == null) return;
-        string text = Ui.T("New version v", "มีเวอร์ชันใหม่ v") + newVersion + Ui.T(" · click to download", " · กดเพื่อดาวน์โหลด");
-        int width = (int)g.MeasureString(text, Ui.Font(8, false)).Width + 4;
-        Rectangle link = new Rectangle((w - width) / 2, top + 6, width, 20);
-        Color ink = Over(link) ? Ui.Ink : Ui.Link;
-        Ui.Text(g, text, 8, false, ink, link, StringAlignment.Center);
-        using (Pen underline = new Pen(ink)) g.DrawLine(underline, link.X + 4, link.Bottom - 2, link.Right - 4, link.Bottom - 2);
-        Clickable(link, delegate
+        int x = Pad;
+
+        // The version; a link to the download when a newer one exists.
+        if (newVersion == null)
         {
-            try { Process.Start(MultiRoblox.Releases); }
-            catch (Exception) { MessageBox.Show(this, MultiRoblox.Releases, "MultiRoblox"); } // no browser to open it
-        });
+            Ui.Text(g, "v" + MultiRoblox.Version, 8, false, Ui.Muted, new Rectangle(x, top + 6, 60, 20));
+            x += 60;
+        }
+        else
+        {
+            string text = "v" + MultiRoblox.Version + " → v" + newVersion + Ui.T(" · update", " · อัปเดต");
+            int width = (int)g.MeasureString(text, Ui.Font(8, false)).Width + 4;
+            Rectangle link = new Rectangle(x, top + 6, width, 20);
+            Color ink = Over(link) ? Ui.Ink : Ui.Link;
+            Ui.Text(g, text, 8, false, ink, link);
+            using (Pen underline = new Pen(ink)) g.DrawLine(underline, link.X, link.Bottom - 2, link.Right - 4, link.Bottom - 2);
+            Clickable(link, delegate
+            {
+                try { Process.Start(MultiRoblox.Releases); }
+                catch (Exception) { MessageBox.Show(this, MultiRoblox.Releases, "MultiRoblox"); } // no browser to open it
+            });
+            x += width + 8;
+        }
+        if (accounts.Count == 0) return;
+
+        Rectangle all = new Rectangle(w - Pad - 92, top + 4, 92, 24);
+        ActionButton(g, "closeall", all, Ui.T("Close all", "ปิดทั้งหมด"), Ui.Neutral, Ui.Ink, delegate { CloseAll(); });
+        int limit = all.X;
+        if (accounts.Count > 1)
+        {
+            Rectangle tile = new Rectangle(all.X - 8 - 72, top + 4, 72, 24);
+            ActionButton(g, "tile", tile, Ui.T("Tile", "จัดเรียง"), Ui.Neutral, Ui.Ink, delegate { Tile(); });
+            limit = tile.X;
+        }
+
+        // Total memory of the game windows; red once the whole machine is nearly out.
+        long bytes = 0;
+        foreach (Account account in accounts) bytes += account.Bytes;
+        bool low = memoryLoad >= 85;
+        string ram = "RAM " + (bytes >= 1L << 30 ? (bytes / (double)(1L << 30)).ToString("0.0", CultureInfo.InvariantCulture) + " GB"
+            : bytes / (1024 * 1024) + " MB")
+            + (low ? Ui.T(" · system memory low", " · หน่วยความจำเครื่องเหลือน้อย") : "");
+        Ui.Text(g, ram, 8, low, low ? Ui.Danger : Ui.Muted, new Rectangle(x, top + 6, Math.Max(0, limit - x - 8), 20));
+    }
+
+    // Lays the game windows out in a grid over the screen this app is on.
+    void Tile()
+    {
+        List<IntPtr> windows = new List<IntPtr>();
+        foreach (Account account in accounts)
+        {
+            try
+            {
+                account.Process.Refresh();
+                if (account.Process.MainWindowHandle != IntPtr.Zero) windows.Add(account.Process.MainWindowHandle);
+            }
+            catch (Exception) { } // exited since the listing
+        }
+        if (windows.Count == 0) return;
+        Rectangle area = Screen.FromControl(this).WorkingArea;
+        int columns = (int)Math.Ceiling(Math.Sqrt(windows.Count)), rows = (windows.Count + columns - 1) / columns;
+        int width = area.Width / columns, height = area.Height / rows;
+        for (int i = 0; i < windows.Count; i++)
+        {
+            ShowWindow(windows[i], 9); // restore a maximised or minimised one first
+            SetWindowPos(windows[i], IntPtr.Zero, area.X + i % columns * width, area.Y + i / columns * height, width, height,
+                0x0014); // SWP_NOZORDER | SWP_NOACTIVATE
+        }
+    }
+
+    void CloseAll()
+    {
+        if (!MessageDialog.Ask(Ui.T("Every game closes immediately. Unsaved progress is lost.\n\nClose all " + accounts.Count + " Roblox windows?",
+                "เกมทุกหน้าต่างจะถูกปิดทันที ความคืบหน้าที่ยังไม่บันทึกจะหาย\n\nปิด Roblox ทั้ง " + accounts.Count + " หน้าต่างเลยไหม?")))
+            return;
+        foreach (Account account in accounts.ToArray()) MultiRoblox.Kill(account.Process);
+        Sync();
+    }
+
+    // The window being played stays normal; the others yield CPU to it. Off, or with no window in front, nothing is lowered.
+    void ApplyPriorities(bool release = false)
+    {
+        bool anyActive = accounts.Exists(delegate(Account a) { return a.Pid == activePid; });
+        foreach (Account account in accounts)
+        {
+            bool low = !release && Settings.Saver && anyActive && account.Pid != activePid;
+            if (low == account.Lowered) continue;
+            try
+            {
+                account.Process.PriorityClass = low ? ProcessPriorityClass.BelowNormal : ProcessPriorityClass.Normal;
+                account.Lowered = low;
+            }
+            catch (Exception) { } // exited, or not ours to change
+        }
     }
 
     static void DrawGear(Graphics g, int x, int y, float degrees, Color color)
@@ -1139,8 +1419,8 @@ class MainForm : NeonWindow
                  "เปลี่ยนภาษาของโปรแกรมระหว่างอังกฤษกับไทย ค่าเริ่มต้นคืออังกฤษ"),
             delegate { Ui.Thai = !Ui.Thai; Settings.Save(); BuildTrayMenu(); });
 
-        Section(g, 340, Ui.T("Accounts", "บัญชี"));
-        SettingRow(g, "cookie", 368, Ui.T("Cookie lock", "ล็อก cookie"),
+        Section(g, 324, Ui.T("Accounts", "บัญชี"));
+        SettingRow(g, "cookie", 352, Ui.T("Cookie lock", "ล็อก cookie"),
             Ui.T("Try to stop account switching", "ลองกันหน้าต่างสลับบัญชี"), CookieLock.Held,
             CookieLock.Held ? Ui.T("On", "เปิด") : Ui.T("Off", "ปิด"),
             Ui.T("Keeps other programs out of Roblox's cookie file, to try to stop windows switching accounts after a teleport. "
@@ -1148,6 +1428,26 @@ class MainForm : NeonWindow
                  "กันโปรแกรมอื่นเข้าถึงไฟล์ cookie ของ Roblox เพื่อลองกันหน้าต่างสลับบัญชีหลัง teleport "
                  + "ควรเปิดก่อนเปิด Roblox ยังไม่ได้พิสูจน์ว่าได้ผล และระหว่างเปิดอยู่ Roblox หรือ Studio อาจจำการล็อกอินใหม่ไม่ได้"),
             delegate { ToggleCookieLock(); });
+        SettingRow(g, "autorejoin", 424, Ui.T("Auto rejoin", "เข้าเกมใหม่อัตโนมัติ"),
+            Ui.T("Restart the game when it drops a window", "เปิดเกมใหม่เมื่อหน้าต่างหลุด"), Settings.AutoRejoin,
+            Settings.AutoRejoin ? Ui.T("On", "เปิด") : Ui.T("Off", "ปิด"),
+            Ui.T("When a game disconnects a window, starts the same place again after 10 seconds, up to 3 times in 10 minutes. "
+                 + "Roblox uses the account that is signed in, which may not be the account of the dropped window. "
+                 + "Kicks for joining from another device are not retried.",
+                 "เมื่อเกมตัดหน้าต่างหลุด จะเปิดแมพเดิมใหม่หลังผ่านไป 10 วินาที สูงสุด 3 ครั้งใน 10 นาที "
+                 + "Roblox จะใช้บัญชีที่ล็อกอินอยู่ ซึ่งอาจไม่ใช่บัญชีของหน้าต่างที่หลุด "
+                 + "ถ้าถูกเตะเพราะเข้าเกมจากที่อื่นจะไม่เข้าใหม่"),
+            delegate { Settings.AutoRejoin = !Settings.AutoRejoin; Settings.Save(); });
+
+        Section(g, 504, Ui.T("Performance", "ประสิทธิภาพ"));
+        SettingRow(g, "saver", 532, Ui.T("Background saver", "ประหยัดทรัพยากรพื้นหลัง"),
+            Ui.T("Lower priority of windows you are not using", "ลดลำดับความสำคัญของหน้าต่างที่ไม่ได้ใช้"), Settings.Saver,
+            Settings.Saver ? Ui.T("On", "เปิด") : Ui.T("Off", "ปิด"),
+            Ui.T("Runs the Roblox windows you are not playing at below-normal priority, so the one you use gets the CPU first. "
+                 + "Nothing is closed or paused. Every window goes back to normal when you turn this off or close the app.",
+                 "ให้หน้าต่าง Roblox ที่ไม่ได้เล่นทำงานด้วยลำดับความสำคัญต่ำกว่าปกติ หน้าต่างที่ใช้อยู่จะได้ CPU ก่อน "
+                 + "ไม่มีการปิดหรือหยุดเกม และทุกหน้าต่างจะกลับเป็นปกติเมื่อปิดสวิตช์นี้หรือปิดโปรแกรม"),
+            delegate { Settings.Saver = !Settings.Saver; Settings.Save(); ApplyPriorities(); });
     }
 
     void Section(Graphics g, int y, string name)
@@ -1201,6 +1501,21 @@ class MainForm : NeonWindow
                 g.DrawEllipse(pen, x - 4, y - 9, 8, 18);
                 g.DrawLine(pen, x - 9, y, x + 9, y);
             }
+            else if (key == "autorejoin")
+            {
+                g.DrawArc(pen, x - 8, y - 8, 16, 16, -60, 300);
+                g.DrawLines(pen, new[] { new Point(x + 4, y - 9), new Point(x + 8, y - 4), new Point(x + 2, y - 3) });
+            }
+            else if (key == "saver")
+            {
+                g.DrawRectangle(pen, x - 6, y - 6, 12, 12);
+                for (int i = -1; i <= 1; i += 2)
+                    for (int d = -3; d <= 3; d += 6)
+                    {
+                        g.DrawLine(pen, x + d, y + i * 6, x + d, y + i * 9);
+                        g.DrawLine(pen, x + i * 6, y + d, x + i * 9, y + d);
+                    }
+            }
             else
             {
                 g.DrawRectangle(pen, x - 7, y - 1, 14, 10);
@@ -1245,8 +1560,63 @@ class MainForm : NeonWindow
             Color.FromArgb(alpha, Ui.Muted), new Rectangle(box.X, top + 158, box.Width, 22), StringAlignment.Center);
     }
 
+    // One slim row: face, name, a status line, and the buttons.
+    void DrawCompact(Graphics g, Account account, Rectangle card, Rectangle view)
+    {
+        float appear = Animate("card" + account.Pid, true, 220);
+        card.Y += (int)((1 - appear) * 8);
+        Rectangle seen = Rectangle.Intersect(card, view);
+        float hover = Animate("hover" + account.Pid, Over(seen), 160);
+        string problem = account.ProblemText;
+        Ui.Fill(g, card, 8, Ui.Blend(Ui.Card, Ui.CardHover, hover));
+        Ui.Stroke(g, card, 8, problem != null ? Ui.Danger : account.Pid == activePid ? Ui.Muted : Ui.Border);
+        Clickable(seen, null, delegate { Switch(account); });
+
+        Rectangle face = new Rectangle(card.X + 12, card.Y + 12, 40, 40);
+        Ui.Fill(g, face, 8, Ui.Neutral);
+        using (GraphicsPath path = Ui.Round(face, 8))
+        {
+            GraphicsState state = g.Save();
+            g.SetClip(path, CombineMode.Intersect);
+            Image avatar = account.Avatar;
+            if (avatar != null) g.DrawImage(avatar, face);
+            else using (SolidBrush brush = new SolidBrush(Ui.Muted))
+            {
+                g.FillEllipse(brush, face.X + 12, face.Y + 7, 16, 16);
+                g.FillEllipse(brush, face.X + 6, face.Y + 25, 28, 26);
+            }
+            g.Restore(state);
+        }
+        Ui.Dot(g, face.Right - 8, face.Bottom - 8, 10, problem != null ? Ui.Danger : Ui.Success);
+
+        bool again = problem != null && account.PlaceId > 0;
+        Rectangle stop = new Rectangle(card.Right - 12 - 52, card.Y + 16, 52, 32);
+        Rectangle go = new Rectangle(stop.X - 6 - 56, card.Y + 16, 56, 32);
+        Rectangle rejoin = new Rectangle(go.X - 6 - 58, card.Y + 16, 58, 32);
+        int right = (again ? rejoin.X : go.X) - 10;
+
+        string title = account.Nickname ?? account.Title;
+        Ui.Text(g, title, 11, true, account.UserId > 0 ? Ui.Ink : Ui.Muted, new Rectangle(card.X + 62, card.Y + 8, Math.Max(0, right - card.X - 62), 22));
+        string status = problem ?? (account.GameName != null && account.GamePlace == account.PlaceId ? account.GameName
+            : account.UserName != null ? "@" + account.UserName : "PID " + account.Pid);
+        Ui.Text(g, status + " · " + account.Memory + " · " + account.CpuText, 8.25f, false, problem != null ? Ui.Danger : Ui.Muted,
+            new Rectangle(card.X + 62, card.Y + 33, Math.Max(0, right - card.X - 62), 18));
+
+        if (again && view.Contains(rejoin))
+            ActionButton(g, "again" + account.Pid, rejoin, Ui.T("Rejoin", "เข้าใหม่"), Ui.Primary, Ui.OnPrimary, delegate { Rejoin(account); });
+        if (view.Contains(go))
+            ActionButton(g, "go" + account.Pid, go, Ui.T("Switch", "สลับ"), problem != null ? Ui.Neutral : Ui.Primary,
+                problem != null ? Ui.Muted : Ui.OnPrimary, delegate { Switch(account); });
+        if (view.Contains(stop))
+            ActionButton(g, "stop" + account.Pid, stop, Ui.T("Close", "ปิด"), Ui.Neutral, Ui.Ink, delegate { Close(account); });
+
+        if (appear < 1)
+            Ui.Fill(g, Rectangle.Inflate(card, 3, 3), 11, Color.FromArgb((int)((1 - appear) * 255), Ui.Back));
+    }
+
     void DrawCard(Graphics g, Account account, Rectangle card, Rectangle view)
     {
+        if (Settings.Compact) { DrawCompact(g, account, card, view); return; }
         float appear = Animate("card" + account.Pid, true, 220);
         card.Y += (int)((1 - appear) * 8);
         Rectangle seen = Rectangle.Intersect(card, view);
@@ -1307,6 +1677,8 @@ class MainForm : NeonWindow
             }
         }
         Ui.Text(g, handle, 9, false, Ui.Muted, new Rectangle(card.X + 74, card.Y + 36, card.Width - 88, 18));
+        if (account.GameName != null && account.GamePlace == account.PlaceId)
+            Ui.Text(g, account.GameName, 8.25f, false, Ui.Ink, new Rectangle(card.X + 74, card.Y + 53, card.Width - 88, 16));
 
         Rectangle badge = new Rectangle(card.Right - 98, card.Y + 14, 84, 22);
         Ui.Stroke(g, badge, 6, problem != null ? Ui.Danger : Ui.Border);
@@ -1319,11 +1691,23 @@ class MainForm : NeonWindow
 
         Ui.Text(g, Ui.T("PLAY TIME", "เวลาเล่น"), 7.5f, false, Ui.Muted, new Rectangle(card.X + 14, card.Y + 101, 90, 14));
         Ui.Text(g, account.PlayTime(DateTime.Now), 10.5f, true, Ui.Ink, new Rectangle(card.X + 14, card.Y + 121, 94, 20));
-        Ui.Text(g, "RAM", 7.5f, false, Ui.Muted, new Rectangle(card.X + 112, card.Y + 101, 90, 14));
-        Ui.Text(g, account.Memory, 10.5f, true, Ui.Ink, new Rectangle(card.X + 112, card.Y + 121, 94, 20));
+        Ui.Text(g, "RAM", 7.5f, false, Ui.Muted, new Rectangle(card.X + 98, card.Y + 101, 60, 14));
+        Ui.Text(g, account.Memory, 10.5f, true, Ui.Ink, new Rectangle(card.X + 98, card.Y + 121, 72, 20));
+        Ui.Text(g, "CPU", 7.5f, false, Ui.Muted, new Rectangle(card.X + 172, card.Y + 101, 40, 14));
+        Ui.Text(g, account.CpuText, 10.5f, true, Ui.Ink, new Rectangle(card.X + 172, card.Y + 121, 44, 20));
 
         Rectangle go = new Rectangle(card.Right - 194, card.Y + 106, 92, 32),
             stop = new Rectangle(card.Right - 94, card.Y + 106, 80, 32);
+        // A dropped game offers to start it again; the three buttons then share the room the stats leave.
+        if (problem != null && account.PlaceId > 0)
+        {
+            stop = new Rectangle(card.Right - 14 - 62, card.Y + 106, 62, 32);
+            go = new Rectangle(stop.X - 8 - 66, card.Y + 106, 66, 32);
+            Rectangle again = new Rectangle(go.X - 8 - 76, card.Y + 106, 76, 32);
+            if (view.Contains(again))
+                ActionButton(g, "again" + account.Pid, again, Ui.T("Rejoin", "เข้าใหม่"), Ui.Primary, Ui.OnPrimary,
+                    delegate { Rejoin(account); });
+        }
         // Buttons scrolled out of the list must not stay clickable under the header or footer.
         // A kicked window keeps a working Switch button, only greyed: that is how you get to it to rejoin.
         if (view.Contains(go))
@@ -1344,7 +1728,7 @@ class ClientLog
     readonly string file;
     long position;
     public bool Started; // true once it has been read
-    public long UserId;
+    public long UserId, PlaceId;
     public string Problem;
 
     public ClientLog(string file) { this.file = file; }
@@ -1381,6 +1765,8 @@ class ClientLog
             Match match = Regex.Match(line, @"\buserid:(\d+)");
             long id;
             if (match.Success && long.TryParse(match.Groups[1].Value, out id)) UserId = id;
+            match = Regex.Match(line, @"\bplaceid:(\d+)");
+            if (match.Success && long.TryParse(match.Groups[1].Value, out id)) PlaceId = id;
             Problem = null;
             return;
         }
@@ -1463,6 +1849,21 @@ static class RobloxData
             account.UserName = (string)user["name"];
         }
         catch (Exception) { } // offline or rate limited: the card keeps showing the id
+    }
+
+    // Sends only the place id. A failure is retried later.
+    public static void LoadGame(Account account)
+    {
+        long place = account.PlaceId;
+        try
+        {
+            Dictionary<string, object> universe = Json("https://apis.roblox.com/universes/v1/places/" + place + "/universe");
+            Dictionary<string, object> games = Json("https://games.roblox.com/v1/games?universeIds=" + Convert.ToString(universe["universeId"]));
+            Dictionary<string, object> first = (Dictionary<string, object>)((ArrayList)games["data"])[0];
+            account.GameName = (string)first["name"];
+            account.GamePlace = place;
+        }
+        catch (Exception) { } // offline or rate limited: the card shows no game name for now
     }
 
     public static void LoadAvatar(Account account)

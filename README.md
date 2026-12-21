@@ -28,6 +28,16 @@ A Windows app for running several Roblox windows at the same time. The interface
 - The version number is in the bottom corner, with a link when a newer release exists (only once the repository is public)
 - Nicknames for accounts: the pencil next to a name
 - Graphite and mint look with the Mitr font
+- Close all button in the footer, with a confirmation
+- Total RAM of the game windows in the footer; it turns red when the whole machine is above 85% memory use
+- Rejoin button on a card whose game dropped it: starts the same place again in a new window. Roblox picks the account itself (the one currently signed in), so it may not be the account of that card
+- The game name on each card, found from the place id in the log
+- CPU % next to RAM on each card
+- A notification when a window closes on its own (exit code other than 0); click it to rejoin
+- Tile button in the footer: lays the game windows out in a grid on the screen the app is on (tested at 100% display scaling only)
+- Compact mode: the list button in the header switches to one slim row per window
+- Auto rejoin (off by default): when a game drops a window, starts the same place again after 10 seconds, at most 3 times per window in 10 minutes. Same account caveat as the Rejoin button. A kick for joining from another device is not retried.
+- Background saver (off by default): windows you are not using run at below-normal priority so the one you play gets the CPU first; everything returns to normal when you turn it off or close the app
 
 ### Before you use it
 
@@ -40,7 +50,7 @@ A Windows app for running several Roblox windows at the same time. The interface
 
 ### Privacy
 
-The app does not read cookies or passwords. It sends only the user id to Roblox's public API, to get the name and avatar. The optional cookie lock holds Roblox's cookie file open without reading it. Your settings are saved in `%APPDATA%\MultiRoblox\settings.txt`. It also asks GitHub for the latest release number; nothing about you is sent.
+The app does not read cookies or passwords. It sends only the user id and the place id to Roblox's public API, to get the name, avatar and game name. The optional cookie lock holds Roblox's cookie file open without reading it. Your settings are saved in `%APPDATA%\MultiRoblox\settings.txt`. It also asks GitHub for the latest release number; nothing about you is sent.
 
 ### How to use
 
@@ -88,6 +98,16 @@ Uses the Mitr font under the SIL Open Font License. See [fonts/OFL.txt](fonts/OF
 - แสดงเลขเวอร์ชันที่มุมล่าง และมีลิงก์เมื่อมี release ใหม่ (ใช้ได้เมื่อ repo เป็น Public)
 - ตั้งชื่อเล่นให้บัญชีได้ กดรูปดินสอข้างชื่อ
 - หน้าตาโทนดำ เทา และ mint กับฟอนต์ Mitr
+- ปุ่มปิดทั้งหมดที่ footer มีหน้ายืนยัน
+- แสดง RAM รวมของหน้าต่างเกมที่ footer และเป็นสีแดงเมื่อทั้งเครื่องใช้หน่วยความจำเกิน 85%
+- ปุ่มเข้าใหม่บนการ์ดที่เกมหลุด: เปิดแมพเดิมอีกครั้งในหน้าต่างใหม่ โดย Roblox จะเลือกบัญชีเอง (บัญชีที่ล็อกอินอยู่ตอนนี้) จึงอาจไม่ใช่บัญชีของการ์ดนั้น
+- แสดงชื่อเกมบนการ์ด หาจาก place id ใน log
+- แสดง CPU % ข้าง RAM บนการ์ด
+- แจ้งเตือนเมื่อหน้าต่างปิดไปเอง (exit code ไม่ใช่ 0) กดที่แจ้งเตือนเพื่อเข้าเกมใหม่ได้
+- ปุ่มจัดเรียงที่ footer: เรียงหน้าต่างเกมเป็นตารางบนจอที่โปรแกรมอยู่ (ทดสอบที่สเกลจอ 100% เท่านั้น)
+- โหมดกะทัดรัด: ปุ่มรายการที่ header สลับเป็นแถวบางหนึ่งแถวต่อหน้าต่าง
+- เข้าเกมใหม่อัตโนมัติ (ปิดเป็นค่าเริ่มต้น): เมื่อเกมตัดหน้าต่างหลุด จะเปิดแมพเดิมใหม่หลัง 10 วินาที สูงสุด 3 ครั้งต่อหน้าต่างใน 10 นาที มีข้อควรรู้เรื่องบัญชีเหมือนปุ่มเข้าใหม่ และถ้าถูกเตะเพราะเข้าเกมจากที่อื่นจะไม่เข้าใหม่
+- ประหยัดทรัพยากรพื้นหลัง (ปิดเป็นค่าเริ่มต้น): หน้าต่างที่ไม่ได้ใช้จะทำงานด้วยลำดับความสำคัญต่ำกว่าปกติ เพื่อให้หน้าต่างที่เล่นอยู่ได้ CPU ก่อน และกลับเป็นปกติเมื่อปิดสวิตช์หรือปิดโปรแกรม
 
 ### ข้อควรระวัง
 
@@ -100,7 +120,7 @@ Uses the Mitr font under the SIL Open Font License. See [fonts/OFL.txt](fonts/OF
 
 ### ความเป็นส่วนตัว
 
-โปรแกรมไม่อ่าน cookie หรือรหัสผ่าน ส่งแค่ user id ไปที่ API สาธารณะของ Roblox เพื่อขอชื่อและรูปโปรไฟล์ ส่วนสวิตช์ล็อก cookie แค่เปิดไฟล์ cookie ของ Roblox ค้างไว้โดยไม่อ่าน ค่าที่ตั้งไว้ถูกเก็บที่ `%APPDATA%\MultiRoblox\settings.txt` และถาม GitHub เรื่องเลขเวอร์ชันล่าสุดโดยไม่ส่งข้อมูลของคุณ
+โปรแกรมไม่อ่าน cookie หรือรหัสผ่าน ส่งแค่ user id และ place id ไปที่ API สาธารณะของ Roblox เพื่อขอชื่อ รูปโปรไฟล์ และชื่อเกม ส่วนสวิตช์ล็อก cookie แค่เปิดไฟล์ cookie ของ Roblox ค้างไว้โดยไม่อ่าน ค่าที่ตั้งไว้ถูกเก็บที่ `%APPDATA%\MultiRoblox\settings.txt` และถาม GitHub เรื่องเลขเวอร์ชันล่าสุดโดยไม่ส่งข้อมูลของคุณ
 
 ### วิธีใช้
 
